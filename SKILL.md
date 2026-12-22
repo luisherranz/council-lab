@@ -53,6 +53,8 @@ bin/council next <dir>
 
 Each time a member's session stops, run `bin/council next <dir> --stopped <seat>` and do what it prints.
 
+A council that was interrupted continues from its thread: run `next` with `--stopped` for every member.
+
 A member's session runs commands and writes files without asking, and takes further prompts after it stops. The members talk only through the thread: relay nothing between them.
 
 ## 4. Your steps
