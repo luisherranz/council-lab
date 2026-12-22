@@ -1,0 +1,679 @@
+#!/usr/bin/env python3
+"""A council of three AI models and a secretary, run from start to finish with no one attending.
+
+  council new <dir> --mandate <file>
+  council run <dir> --cwd <dir> --member <model> --member <model> --member <model> --secretary <model>
+  council status <dir>
+  council chat --dir <dir> post|read|ready --as <seat>     (what <dir>/chat runs, for the seats)
+
+The thread is one file per message in <dir>/thread. Three rules hold in it, and the code enforces them:
+
+  gate   the thread stays closed to the members until the secretary's first post
+  seal   after each secretary post, a member's response stays hidden from the other members until
+         all three have responded, with a post or with `ready`
+  fresh  a post or a `ready` is refused while its author has messages it could read and has not
+
+`run` alternates between the members, kept going until the thread is quiet, and the secretary, which
+merges, revises and finalises. It reads no content: it looks only at who posted last and who is ready.
+The result goes to <dir>/result.json: done | stalled | failed | timeout | too-many-revisions.
+"""
+import argparse
+import collections
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+SELF = os.path.abspath(__file__)
+SKILL = os.path.dirname(os.path.dirname(SELF))
+MEMBERS = ["alder", "birch", "cedar"]
+SECRETARY = "secretary"
+
+WAKE = ("There are new messages in the council thread. Read them with `{chat} read --as {seat}` "
+        "and carry on as your instructions say.")
+NO_OPENING = ("You ended your turn without posting your opening position. Work it out and post it with "
+              "`{chat} post --as {seat}`; the others cannot hear anything you say outside the thread.")
+NUDGE = ("The council thread is quiet: nobody is working and nobody has unread messages, and you have not "
+         "marked yourself ready. If something is still open for you, post it. If the thread already holds "
+         "everything the mandate asks, run `{chat} ready --as {seat}`.")
+RESUME = ("The secretary has posted in the council thread. Read it with `{chat} read --as {seat}` "
+          "and carry on as your instructions say.")
+CONTINUE = ("The council was interrupted and continues now. If you have not posted your opening position, "
+            "finish it and post it with `{chat} post --as {seat}`. Otherwise read the thread with "
+            "`{chat} read --as {seat}` and carry on as your instructions say.")
+PROBE = "Reply with the single word OK."
+NOT_POSTED = ("You ended your turn without posting in the thread. Finish the step and post, "
+              "as your instructions say.")
+STEPS = {
+    "merge": "Step: merge. The three positions are in. Do the merge step of your instructions now.",
+    "revise": "Step: revise. The members have responded since your last post and all three are now ready. "
+              "Do the revise step of your instructions now.",
+    "unsettled": "Step: revise. The thread has gone quiet since your last post and not every member is ready. "
+                 "Do the revise step of your instructions now, treating what is still disputed as the mandate says.",
+    "finalize": "Step: finalize. All three members confirmed your last draft without asking for changes. "
+                "Do the finalize step of your instructions now.",
+}
+
+
+def fail(message):
+    print("error: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+# -- the thread ---------------------------------------------------------------
+
+
+class Thread:
+    """The shared thread and each seat's place in it. Used as a context manager: it holds a lock."""
+
+    def __init__(self, directory):
+        self.dir = os.path.abspath(directory)
+        self.path = os.path.join(self.dir, "thread")
+        if not os.path.isdir(self.path):
+            fail("not a council folder: %s" % self.dir)
+        self.seats = MEMBERS + [SECRETARY]
+
+    def __enter__(self):
+        self.lock = open(os.path.join(self.dir, ".lock"), "w")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        path = os.path.join(self.dir, "state.json")
+        self.state = {}
+        if os.path.exists(path):
+            with open(path) as f:
+                self.state = json.load(f)
+        for seat in self.seats:
+            self.state.setdefault(seat, {"cursor": 0, "ready_at": None, "responded_to": None})
+        self._messages = None
+        return self
+
+    def __exit__(self, *exc):
+        tmp = os.path.join(self.dir, "state.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(self.state, f, indent=1)
+        os.replace(tmp, os.path.join(self.dir, "state.json"))
+        fcntl.flock(self.lock, fcntl.LOCK_UN)
+        self.lock.close()
+
+    def messages(self):
+        if self._messages is None:
+            out = []
+            for name in sorted(os.listdir(self.path)):
+                if name.endswith(".md"):
+                    number, seat = name[:-3].split("-", 1)
+                    out.append((int(number), seat, os.path.join(self.path, name)))
+            self._messages = out
+        return self._messages
+
+    def latest(self):
+        msgs = self.messages()
+        return msgs[-1][0] if msgs else 0
+
+    def posted(self, seat):
+        return any(s == seat for _, s, _ in self.messages())
+
+    def gate_open(self):
+        return self.posted(SECRETARY)
+
+    def draft_at(self):
+        """Number of the secretary post the members are responding to, or None."""
+        posts = [n for n, s, _ in self.messages() if s == SECRETARY]
+        return posts[-1] if posts else None
+
+    def responded(self, seat):
+        at = self.draft_at()
+        if at is None:
+            return True
+        if any(s == seat and n > at for n, s, _ in self.messages()):
+            return True
+        return self.state[seat]["responded_to"] == at
+
+    def sealed(self):
+        return self.draft_at() is not None and not all(self.responded(s) for s in MEMBERS)
+
+    def all_unread(self, seat):
+        cursor = self.state[seat]["cursor"]
+        return [m for m in self.messages() if m[0] > cursor and m[1] != seat]
+
+    def unread(self, seat):
+        """What `read` would return now."""
+        if seat in MEMBERS and not self.gate_open():
+            return []
+        new = self.all_unread(seat)
+        if seat in MEMBERS and self.sealed():
+            at = self.draft_at()
+            new = [m for m in new if not (m[0] > at and m[1] in MEMBERS)]
+        return new
+
+    def is_ready(self, seat):
+        latest = self.latest()
+        return latest > 0 and self.state[seat]["ready_at"] == latest and not self.all_unread(seat)
+
+    def summary(self):
+        if self.sealed():
+            return "Responses to this draft are sealed until all three members have responded."
+        ready = [s for s in MEMBERS if self.is_ready(s)]
+        waiting = [s for s in MEMBERS if s not in ready]
+        line = "Ready: %s." % (", ".join(ready) or "nobody")
+        if waiting:
+            line += " Not ready: %s." % ", ".join(waiting)
+        return line
+
+    def status(self):
+        msgs = self.messages()
+        sealed = self.sealed()
+        return {
+            "latest": self.latest(),
+            "last_author": msgs[-1][1] if msgs else None,
+            "gate_open": self.gate_open(),
+            "sealed": sealed,
+            "seats": {s: {"posted": self.posted(s), "unread": len(self.unread(s)), "ready": self.is_ready(s),
+                          "waiting": sealed and self.responded(s)} for s in MEMBERS},
+        }
+
+
+def need_seat(thread, seat):
+    if seat not in thread.seats:
+        fail("pass your seat with --as <seat>; seats are: %s" % ", ".join(thread.seats))
+
+
+def chat_post(thread, args):
+    need_seat(thread, args.seat)
+    if args.file:
+        with open(args.file) as f:
+            text = f.read()
+    elif args.text:
+        text = " ".join(args.text)
+    else:
+        text = sys.stdin.read()
+    text = text.strip()
+    if not text:
+        fail("the message is empty; pass text, -f <file>, or pipe it on stdin")
+    missed = thread.unread(args.seat) if thread.posted(args.seat) else []
+    if missed:
+        fail("not posted: %d message(s) arrived that you have not read. Run read, then post what still holds."
+             % len(missed))
+    was_sealed = thread.sealed()
+    number = thread.latest() + 1
+    with open(os.path.join(thread.path, "%04d-%s.md" % (number, args.seat)), "w") as f:
+        f.write(text + "\n")
+    thread._messages = None
+    print("Posted as #%d." % number)
+    if args.seat in MEMBERS and was_sealed:
+        if thread.sealed():
+            print("Your response is sealed until all three members have responded to this draft.")
+        else:
+            print("All three members have responded: the responses are now open. Run read.")
+
+
+def chat_read(thread, args):
+    need_seat(thread, args.seat)
+    if args.seat in MEMBERS and not thread.posted(args.seat):
+        fail("post your own opening position before reading the thread")
+    if args.seat in MEMBERS and not thread.gate_open():
+        fail("the thread opens when all three positions are in and the secretary has merged them; "
+             "end your turn, you will be woken")
+    new = thread.unread(args.seat)
+    for number, seat, path in new:
+        with open(path) as f:
+            body = f.read().rstrip()
+        print("=== #%d from %s ===\n%s\n" % (number, seat, body))
+    if new:
+        hidden = [m[0] for m in thread.all_unread(args.seat) if m not in new]
+        # the cursor never moves past a message that is still sealed
+        thread.state[args.seat]["cursor"] = min([max(m[0] for m in new)] + [h - 1 for h in hidden])
+    else:
+        print("No new messages.")
+    print(thread.summary())
+
+
+def chat_ready(thread, args):
+    need_seat(thread, args.seat)
+    if not thread.posted(args.seat):
+        fail("post your own opening position first")
+    if not thread.gate_open():
+        fail("the thread is not open yet; end your turn, you will be woken")
+    if thread.unread(args.seat):
+        fail("there are messages you have not read; run read first")
+    was_sealed = thread.sealed()
+    thread.state[args.seat]["ready_at"] = thread.latest()
+    thread.state[args.seat]["responded_to"] = thread.draft_at()
+    if was_sealed and thread.sealed():
+        print("Recorded. The others' responses to this draft are sealed until all three have responded.")
+    elif thread.all_unread(args.seat):
+        print("Recorded, and all three members have now responded: the responses are open. Run read.")
+    else:
+        print("Marked ready at #%d. A new message from anyone cancels it." % thread.latest())
+    print(thread.summary())
+
+
+def status(directory):
+    with Thread(directory) as thread:
+        return thread.status()
+
+
+# -- the sessions -------------------------------------------------------------
+
+
+class Sessions:
+    """One session per seat, each a series of blocking `opencode run` turns."""
+
+    def __init__(self, directory, cwd, models, name, ids, on_id):
+        self.dir, self.cwd, self.models, self.name = directory, cwd, models, name
+        self.ids, self.on_id = ids, on_id
+        self.procs = {}
+        self.tails = {seat: collections.deque(maxlen=12) for seat in models}
+
+    def turn(self, seat, prompt):
+        """True when the turn ran to its end."""
+        cmd = ["opencode", "run", "--auto", "--format", "json"]
+        if seat in self.ids:
+            cmd += ["--session", self.ids[seat]]
+        else:
+            cmd += ["--model", self.models[seat], "--title", "council %s %s" % (self.name, seat)]
+        cmd.append(prompt)
+        proc = subprocess.Popen(cmd, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.procs[seat] = proc
+        left_job = False
+        for line in proc.stdout:
+            self.tails[seat].append(line.rstrip()[:400])
+            if '"type":"background_wait"' in line:
+                # the turn is over; the process only stays to watch a job the session left running
+                left_job = True
+                proc.terminate()
+                break
+            if seat not in self.ids and '"sessionID"' in line:
+                try:
+                    sid = json.loads(line).get("sessionID")
+                except ValueError:
+                    sid = None
+                if sid:
+                    self.ids[seat] = sid
+                    self.on_id()
+        code = proc.wait()
+        return (left_job or code == 0) and seat in self.ids
+
+    def active(self):
+        """The set of sessions working now, or None when it cannot be read."""
+        out = subprocess.run(["opencode", "api", "session.active"], capture_output=True, text=True)
+        try:
+            return set(json.loads(out.stdout).get("data", {}).keys())
+        except ValueError:
+            return None
+
+    def interrupt(self):
+        """Stops every session's work."""
+        for proc in self.procs.values():
+            if proc.poll() is None:
+                proc.terminate()
+        for sid in self.ids.values():
+            subprocess.run(["opencode", "api", "session.interrupt", "--param", "sessionID=%s" % sid],
+                           capture_output=True)
+
+    def tail(self, seat):
+        return "\n".join(self.tails[seat])
+
+    def usage(self):
+        """Tokens and cost of each seat's session, as the server reports them."""
+        out = {}
+        for seat, sid in self.ids.items():
+            got = subprocess.run(["opencode", "api", "session.get", "--param", "sessionID=%s" % sid],
+                                 capture_output=True, text=True)
+            try:
+                data = json.loads(got.stdout)["data"]
+            except (ValueError, KeyError):
+                continue
+            tokens = data.get("tokens") or {}
+            out[seat] = {"input": tokens.get("input"), "output": tokens.get("output"),
+                         "reasoning": tokens.get("reasoning"), "cache": tokens.get("cache"),
+                         "cost": data.get("cost")}
+        return out
+
+
+def preflight(models, cwd):
+    """None when every model answers and the server can be read, else what failed."""
+    if subprocess.run(["opencode", "api", "session.active"], capture_output=True).returncode != 0:
+        return "`opencode api session.active` failed: is OpenCode installed and its service running?"
+    found = {}
+
+    def probe(model):
+        try:
+            got = subprocess.run(["opencode", "run", "--auto", "--archived", "--format", "json", "--model", model,
+                                  "--title", "council preflight", PROBE], cwd=cwd, capture_output=True, text=True,
+                                 timeout=300)
+            out = got.stdout + got.stderr
+            ok = got.returncode == 0 and '"sessionID"' in out and '"text"' in out
+        except subprocess.TimeoutExpired:
+            ok, out = False, "no answer in five minutes"
+        found[model] = None if ok else "\n".join(out.strip().splitlines()[-6:])[:1500]
+
+    threads = [threading.Thread(target=probe, args=(m,)) for m in set(models.values())]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    bad = ["%s did not answer:\n%s" % (m, why) for m, why in sorted(found.items()) if why]
+    return "\n\n".join(bad) or None
+
+
+class Floor:
+    """Keeps the members going until the thread is quiet: starts each one, and wakes a member that is
+    stopped and has unread messages. Outcomes: openings | settled | stalled | failed | timeout."""
+
+    def __init__(self, directory, sessions, log, deadline, max_nudges=2):
+        self.dir, self.sessions, self.log, self.deadline = directory, sessions, log, deadline
+        self.chat = os.path.join(directory, "chat")
+        self.max_nudges = max_nudges
+
+    def run(self, prompts):
+        self.stop = threading.Event()
+        self.failed = None
+        self.running = {s: False for s in MEMBERS}
+        self.pending = {s: False for s in MEMBERS}
+        self.lock = threading.Lock()
+        threads = [threading.Thread(target=self.worker, args=(s, prompts[s]), daemon=True) for s in MEMBERS]
+        for t in threads:
+            t.start()
+        nudges, nudged_at, outcome = 0, -1, None
+        while not self.stop.is_set():
+            time.sleep(6)
+            if time.time() > self.deadline:
+                outcome = "timeout"
+                break
+            st = self.quiet()
+            if st is None:
+                continue
+            time.sleep(8)  # a session can take a moment to show as active again
+            st = self.quiet()
+            if st is None:
+                continue
+            if not st["gate_open"]:
+                outcome = "openings"
+                break
+            if all(v["ready"] for v in st["seats"].values()):
+                outcome = "settled"
+                break
+            if st["latest"] != nudged_at:
+                nudges, nudged_at = 0, st["latest"]
+            if nudges >= self.max_nudges:
+                outcome = "stalled"
+                break
+            nudges += 1
+            self.log("quiet without everyone ready: nudge %d" % nudges)
+            with self.lock:
+                for seat, v in st["seats"].items():
+                    if not v["ready"] and not v["waiting"]:
+                        self.pending[seat] = True
+        self.stop.set()
+        if self.failed or outcome == "timeout":
+            self.sessions.interrupt()
+        for t in threads:
+            t.join()
+        if self.failed:
+            return "failed", self.failed
+        return outcome, None
+
+    def quiet(self):
+        """The thread's status when nobody is working and nobody has anything to read, else None."""
+        if any(self.running.values()) or any(self.pending.values()):
+            return None
+        active = self.sessions.active()
+        if active is None or any(self.sessions.ids.get(s) in active for s in MEMBERS):
+            return None
+        st = status(self.dir)
+        if any(not v["posted"] or v["unread"] > 0 for v in st["seats"].values()):
+            return None
+        return st
+
+    def worker(self, seat, prompt):
+        try:
+            self.work(seat, prompt)
+        except Exception as error:  # a worker that dies silently would leave the council waiting for ever
+            self.failed = "%s: %r" % (seat, error)
+            self.stop.set()
+
+    def turn(self, seat, prompt, kind):
+        self.log("%s: turn (%s)" % (seat, kind))
+        for wait in (120, 300, 600, None):
+            if self.sessions.turn(seat, prompt):
+                return True
+            if self.stop.is_set():
+                return False
+            self.log("%s: the session's turn failed" % seat)
+            if wait is None or self.stop.wait(wait):
+                break
+        self.failed = "%s: its session kept failing. Last output:\n%s" % (seat, self.sessions.tail(seat))
+        self.stop.set()
+        return False
+
+    def work(self, seat, prompt):
+        kind, no_opening = "draft" if status(self.dir)["gate_open"] else "start", 0
+        while not self.stop.is_set():
+            if prompt:
+                self.running[seat] = True
+                ok = self.turn(seat, prompt, kind)
+                self.running[seat] = False
+                if not ok:
+                    return
+                prompt = None
+            if self.stop.wait(4):
+                return
+            active = self.sessions.active()
+            if active is None or self.sessions.ids.get(seat) in active:
+                continue
+            with self.lock:
+                nudge, self.pending[seat] = self.pending[seat], False
+            st = status(self.dir)["seats"][seat]
+            if not st["posted"]:
+                no_opening += 1
+                if no_opening > 2:
+                    self.failed = ("%s never posted an opening position. Last output:\n%s"
+                                   % (seat, self.sessions.tail(seat)))
+                    self.stop.set()
+                    return
+                prompt, kind = NO_OPENING, "no-opening"
+            elif st["unread"] > 0:
+                prompt, kind = WAKE, "wake"
+            elif nudge:
+                prompt, kind = NUDGE, "nudge"
+            if prompt:
+                prompt = prompt.format(chat=self.chat, seat=seat)
+                self.running[seat] = True
+
+
+def secretary_turn(directory, sessions, log, step, profile):
+    """One step of the secretary. True when it posted."""
+    before = status(directory)["latest"]
+    prompt = STEPS[step] if SECRETARY in sessions.ids else profile + "\n\n" + STEPS[step]
+    for attempt in range(3):
+        log("secretary: %s (attempt %d)" % (step, attempt + 1))
+        sessions.turn(SECRETARY, prompt)
+        st = status(directory)
+        if st["latest"] > before and st["last_author"] == SECRETARY:
+            return True
+        if SECRETARY in sessions.ids:
+            prompt = NOT_POSTED
+            time.sleep(20)
+        else:
+            time.sleep(120)
+    return False
+
+
+def fill(text, directory, seat=None):
+    text = (text.replace("{dir}", directory).replace("{chat}", os.path.join(directory, "chat"))
+            .replace("{mandate}", os.path.join(directory, "mandate.md"))
+            .replace("{members}", ", ".join("`%s`" % m for m in MEMBERS)))
+    if seat:
+        text = (text.replace("{seat}", seat).replace("{work}", os.path.join(directory, "work", seat))
+                .replace("{others}", "`, `".join(m for m in MEMBERS if m != seat)))
+    return text
+
+
+# -- commands -----------------------------------------------------------------
+
+
+def cmd_new(args):
+    directory = os.path.abspath(args.dir)
+    if os.path.exists(directory) and os.listdir(directory):
+        fail("exists and is not empty: %s" % directory)
+    if not os.path.isfile(args.mandate):
+        fail("no mandate at %s" % args.mandate)
+    for seat in MEMBERS:
+        os.makedirs(os.path.join(directory, "work", seat))
+    os.makedirs(os.path.join(directory, "thread"))
+    shutil.copyfile(args.mandate, os.path.join(directory, "mandate.md"))
+    chat = os.path.join(directory, "chat")
+    with open(chat, "w") as f:
+        f.write('#!/bin/sh\nexec python3 "%s" chat --dir "%s" "$@"\n' % (SELF, directory))
+    os.chmod(chat, 0o755)
+    print(directory)
+
+
+def cmd_run(args):
+    directory = os.path.abspath(args.dir)
+    cwd = os.path.abspath(args.cwd)
+    if len(args.member) != len(MEMBERS):
+        fail("pass --member three times, one model per seat")
+    state_path = os.path.join(directory, ".run.json")
+    state = {"ids": {}, "revisions": 0, "unsettled": 0, "finalized": False, "seconds": 0, "result": None}
+    resumed = os.path.exists(state_path)
+    if resumed:
+        with open(state_path) as f:
+            state = json.load(f)
+        if state["result"] == "done":
+            fail("this council is done: %s" % os.path.join(directory, "final.md"))
+    elif status(directory)["latest"]:
+        fail("this council has started and its run state is missing: %s" % state_path)
+
+    saving = threading.Lock()
+    clock = [time.time()]
+
+    def save():
+        with saving:
+            state["seconds"] += time.time() - clock[0]
+            clock[0] = time.time()
+            tmp = state_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(state, f, indent=1)
+            os.replace(tmp, state_path)
+
+    def log(message):
+        with open(os.path.join(directory, "council.log"), "a") as f:
+            f.write("%s %s\n" % (time.strftime("%H:%M:%S"), message))
+
+    models = dict(zip(MEMBERS, args.member))
+    models[SECRETARY] = args.secretary
+    problem = preflight(models, cwd)
+    if problem:
+        fail("the council was not started.\n" + problem)
+    save()
+    sessions = Sessions(directory, cwd, models, os.path.basename(directory), state["ids"], save)
+    started = time.time()
+    deadline = started + args.max_hours * 3600
+    with open(os.path.join(SKILL, "member.md")) as f:
+        member = f.read()
+    with open(os.path.join(SKILL, "secretary.md")) as f:
+        secretary = fill(f.read(), directory)
+    floor = Floor(directory, sessions, log, deadline)
+    prompts = {}
+    if resumed:
+        log("continuing")
+        while (sessions.active() or set()) & set(state["ids"].values()):
+            time.sleep(5)  # a turn the interruption left running
+    st = status(directory)
+    for seat in MEMBERS:
+        if seat not in state["ids"]:
+            prompts[seat] = fill(member, directory, seat)
+        elif st["gate_open"] or not st["seats"][seat]["posted"]:
+            prompts[seat] = CONTINUE.format(chat=floor.chat, seat=seat)
+        else:
+            prompts[seat] = None
+    result, detail = None, None
+    while result is None:
+        kind, detail = floor.run(prompts)
+        st = status(directory)
+        log("members: %s (latest #%s, last %s)" % (kind, st["latest"], st["last_author"]))
+        if kind in ("failed", "timeout"):
+            result = kind
+            break
+        if kind == "openings":
+            step = "merge"
+        elif kind == "settled" and st["last_author"] == SECRETARY:
+            if state["finalized"]:
+                result = "done"
+                break
+            step = "finalize"
+        elif kind == "settled":
+            step = "revise"
+        else:  # stalled
+            state["unsettled"] += 1
+            if state["unsettled"] > 2:
+                result = "stalled"
+                break
+            step = "unsettled"
+        if step in ("revise", "unsettled"):
+            state["revisions"] += 1
+            if state["revisions"] > args.max_revisions:
+                result = "too-many-revisions"
+                break
+        save()
+        if not secretary_turn(directory, sessions, log, step, secretary):
+            result, detail = "failed", "the secretary did not post. Last output:\n%s" % sessions.tail(SECRETARY)
+            break
+        state["finalized"] = step == "finalize"
+        save()
+        prompts = {s: RESUME.format(chat=floor.chat, seat=s) for s in MEMBERS}
+    state["result"] = result
+    save()
+    final = os.path.join(directory, "final.md")
+    out = {"result": result, "detail": detail, "minutes": round(state["seconds"] / 60, 1),
+           "revisions": state["revisions"], "final": final if result == "done" else None,
+           "map": os.path.join(directory, "merge-map.md"), "usage": sessions.usage(), "status": status(directory)}
+    with open(os.path.join(directory, "result.json"), "w") as f:
+        json.dump(out, f, indent=1)
+    log("result: %s" % result)
+    print(json.dumps(out, indent=1))
+    sys.exit(0 if result == "done" else 1)
+
+
+def cmd_chat(args):
+    with Thread(args.dir) as thread:
+        {"post": chat_post, "read": chat_read, "ready": chat_ready}[args.command](thread, args)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="council")
+    sub = parser.add_subparsers(dest="top", required=True)
+    p = sub.add_parser("new")
+    p.add_argument("dir")
+    p.add_argument("--mandate", required=True)
+    p = sub.add_parser("run")
+    p.add_argument("dir")
+    p.add_argument("--cwd", required=True, help="directory the sessions work in")
+    p.add_argument("--member", action="append", default=[], help="model of one member; pass it three times")
+    p.add_argument("--secretary", required=True, help="model of the secretary")
+    p.add_argument("--max-hours", type=float, default=5)
+    p.add_argument("--max-revisions", type=int, default=8)
+    p = sub.add_parser("status")
+    p.add_argument("dir")
+    p = sub.add_parser("chat")
+    p.add_argument("--dir", required=True)
+    chat = p.add_subparsers(dest="command", required=True)
+    for name in ("post", "read", "ready"):
+        c = chat.add_parser(name)
+        c.add_argument("--as", dest="seat")
+        if name == "post":
+            c.add_argument("-f", "--file")
+            c.add_argument("text", nargs="*")
+    args = parser.parse_args()
+    if args.top == "status":
+        print(json.dumps(status(args.dir)))
+    else:
+        {"new": cmd_new, "run": cmd_run, "chat": cmd_chat}[args.top](args)
+
+
+if __name__ == "__main__":
+    main()
