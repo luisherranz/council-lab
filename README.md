@@ -81,3 +81,7 @@ In those councils the secretary was a separate session, not the agent you talk t
 - **Members run the software.** Each member may start its own test environment at the same time, and may leave containers or servers running when the council ends.
 - **Isolation is by instruction too.** The thread commands keep a member from reading the others too early; nothing stops it from opening their files directly.
 - **The secretary knows your conversation.** It is told to add nothing of its own and to mark every sentence it words, and the members check its draft against their own documents. Read the map when you want to see what it did.
+
+## License
+
+[GPL v3](LICENSE).
