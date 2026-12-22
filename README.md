@@ -2,15 +2,25 @@
 
 A council of AI models that deliberate until they agree on one document: a spec, a design doc, a code review, a decision.
 
-It is a skill for a coding agent. The agent you talk to becomes the council's secretary: it starts one session per member, on the models you name, and writes the document. It decides nothing between the members.
+It is a skill for a coding agent: you ask for a council, name the models that sit on it, and get back the document they agreed on.
 
-1. **Openings.** Each member works out a complete position alone, without seeing the others.
-2. **Merge.** The secretary merges the positions into one draft, with a map of where each part came from. Where the members differ it does not choose: it leaves the point open, with each version.
-3. **Blind review.** Each member reviews the draft. Its first response stays hidden from the others until every member has responded.
-4. **Conversation.** The members talk in a shared thread, run what they need to check, and change the draft through the secretary.
-5. **Confirmation.** The council ends when every member has explicitly confirmed the document. Silence is not agreement.
+## How it works
 
-The skill comes with a small program, `bin/council`. It holds the thread the members talk in, enforces its rules, and tells the secretary what to do next from who has posted, read and confirmed. It never reads what a message says.
+1. Each council member writes a document with their proposal, without seeing anyone else's.
+2. Once everyone's done, the secretary merges the proposals into a single document. It combines the parts they agree on, keeps the points that only one member raised, and lists all the points they disagree on, with each member's version.
+3. Each member reads the other proposals and reviews the joint document, saying what they think should be changed. This is still partly blind: they can't see each other's reviews until everyone has sent theirs.
+4. From that point on, the members can talk to each other to discuss all the discrepancies, reading and sending messages through a small CLI. They're free to say whatever they want and run whatever checks they need. The document doesn't change while they talk.
+5. When every member has said they have nothing left to add, the secretary updates the document with everything they agreed on, and notes what changed and what was removed. Only the secretary edits the document.
+6. The members review the new version, blind again at first. If anyone objects, the discussion reopens and steps 4 and 5 repeat.
+7. When everyone confirms a version without asking for changes, the secretary writes the clean final document, and everyone confirms that one too. Staying silent doesn't count as agreeing.
+
+If they can't agree on a point, the majority position normally goes in, with the dissent recorded next to it.
+
+We chose a CLI over sending messages directly because reading is pull rather than push, so new messages don't interrupt a member who is in the middle of something. Also because LLMs are much more likely to respond every time they receive a message, and here they often don't need to respond. They can work for a while, think carefully about what they want to say, run experiments, and finally send their message through the CLI.
+
+The CLI, `bin/council`, also enforces the rules of the conversation, such as keeping the reviews hidden until everyone has sent theirs, and tells the secretary what to do next. It only looks at who has posted, read and confirmed, never at what a message says.
+
+The secretary is the agent you're talking to. It starts the members, each in its own session, and keeps things moving: if a member has already finished their turn and new messages come in, it tells them to check the thread. But it stays neutral: it doesn't take sides, add its own opinions, or pass on what another member said.
 
 ## Requirements
 
