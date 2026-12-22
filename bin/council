@@ -13,7 +13,8 @@ The thread is one file per message in <dir>/thread. Three rules hold in it, and 
          every member has responded, with a post or with `ready`
   fresh  a post or a `ready` is refused while its author has messages it could read and has not
 
-`next` reads no content: it looks only at who posted, who has read and who is ready.
+`next` reads no content: it looks only at who posted, who has read and who is ready. A council that
+was interrupted, or that `failed`, continues when `next` gets every member as `--stopped`.
 """
 import argparse
 import fcntl
@@ -180,9 +181,12 @@ class Thread:
     def next(self, stopped):
         """The actions that follow from the thread as it stands, one line each."""
         run = self.run
+        run["working"] = [s for s in run["working"] if s not in stopped]
+        if run["result"] == "failed" and set(stopped) == set(self.members):
+            # the secretary continues a council that a failed member paused
+            run.update(result=None, detail=None, strikes={}, seen={}, nudges=0, nudged_at=-1)
         if run["result"]:
             return self.end(run["result"], run["detail"])
-        run["working"] = [s for s in run["working"] if s not in stopped]
         step = run["step"]
         if step:
             if self.last_by(SECRETARY) <= step["before"]:

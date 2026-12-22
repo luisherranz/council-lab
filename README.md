@@ -52,6 +52,8 @@ A council has two members or more, and a model can sit more than once. The agent
 
 `mandates/` has a mandate to start from for a spec, a review and a decision.
 
+If a member stops working, for example because its model ran out of quota, the council pauses. Ask the agent to continue it once the model is back.
+
 The council's folder holds:
 
 | Path | What it is |

@@ -49,11 +49,12 @@ bin/council next <dir>
 | `prompt <seat>: <prompt>` | Send that prompt to that seat's session. |
 | `wait` | Nothing, until a session stops. |
 | `step <name>` | That step of section 4. Then run `next` again. |
-| `done`, `stalled`, `too-many-revisions`, `failed` | The council has ended: section 5. |
+| `done`, `stalled`, `too-many-revisions` | The council has ended: section 5. |
+| `failed: <reason>` | The council is paused: tell the user which member stopped and the error its session gave. |
 
 Each time a member's session stops, run `bin/council next <dir> --stopped <seat>` and do what it prints.
 
-A council that was interrupted continues from its thread: run `next` with `--stopped` for every member.
+A council that was interrupted, or that failed and whose cause is fixed, continues from its thread: when no member's session is running, run `next` once with `--stopped` for every member.
 
 A member's session runs commands and writes files without asking, and takes further prompts after it stops. The members talk only through the thread: relay nothing between them.
 
@@ -124,6 +125,5 @@ Post: the path, that only the form changed, and what changed.
 |---|---|---|
 | `done` | Every member confirmed the document. | `final.md` |
 | `stalled`, `too-many-revisions` | The members did not all confirm. | `draft.md`, the last draft, and `thread/` |
-| `failed` | A member's session stopped working. | The line `next` printed |
 
 Give the user the document, the dissents it records and the result.
