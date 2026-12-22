@@ -14,7 +14,10 @@ The skill comes with a small program, `bin/council`. It holds the thread the mem
 
 ## Requirements
 
-- A coding agent that loads skills and can start background sessions on the models you choose, such as [OpenCode](https://opencode.ai) or Claude Code.
+- A coding agent that loads skills, starts subagents in the background on the models you name, and can prompt a subagent again after it stops.
+  - [OpenCode](https://opencode.ai) seats models of any provider you have configured. The skill has been run there.
+  - [Claude Code](https://code.claude.com) documents all of this, for Claude models only. The skill has not been run there yet.
+- Permissions that let the members run commands and write files without asking: a member that waits for an approval holds up the council.
 - Python 3, on macOS or Linux.
 
 ## Install
@@ -52,15 +55,15 @@ The council's folder holds:
 
 A council of three strong models on a real spec or review takes about an hour.
 
-From twelve councils of three models from different providers, on real specs, reviews and design documents:
+From twelve councils of the same three models, each from a different provider: eight on specs and two on code reviews of real changes, and two on an open brainstorm.
 
 - **It corrects a member that is alone in an error.** A model that approved a defective change changed its verdict when the other two showed their reproductions.
-- **It keeps what only one member found.**
-- **It does not find what no member brought.** The document is as good as the opening positions: members that start from the same mistake keep it. Models of different families start from different places more often.
+- **It usually keeps what only one member found.** Some details still get lost on the way without anyone noticing, and in a review the other members rarely check the minor points that only one of them raised.
+- **It does not find what no member brought.** The document is as good as the opening positions: members that start from the same mistake keep it.
 - **Two councils on the same mandate differ.** When a document matters, read the dissents and the map, not only the result.
 - **It settles.** A council ends in one position also when the mandate lets disagreements stand, so it suits documents that decide and not open exploration.
 
-Those councils were run by a program that started each session and gave the secretary its own session. Councils run by the agent as secretary, and councils of other sizes, follow the same rules and have not been measured.
+In those councils the secretary was a separate session, not the agent you talk to. The council as it works here has only been tried on a small task, and councils of other sizes have not been measured.
 
 ## Cautions
 
