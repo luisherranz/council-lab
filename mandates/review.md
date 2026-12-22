@@ -6,7 +6,7 @@ What the change is meant to do is in <the issue, spec or description, with paths
 
 ## What the council must produce
 
-One review that all three members stand behind. This is a closed outcome: where talking does not settle a point, the position two members hold goes in and the third member's dissent is recorded beside it. A defect that a member reproduced is never dropped by majority: if the other two do not accept it, it goes in the review marked as a dissent, with its reproduction.
+One review that every member stands behind. This is a closed outcome: where talking does not settle a point, the position most members hold goes in and each other member's dissent is recorded beside it; with no majority, each position goes in, in its holder's words. A defect that a member reproduced is never dropped by majority: if the others do not accept it, it goes in the review marked as a dissent, with its reproduction.
 
 The review says, for the author of the change:
 

@@ -1,40 +1,45 @@
 # Council
 
-A council of three AI models that deliberate until they agree on one document: a spec, a design doc, a code review, a decision.
+A council of AI models that deliberate until they agree on one document: a spec, a design doc, a code review, a decision.
 
-Each member is a session of a different model. A fourth session, the secretary, writes the document and decides nothing.
+It is a skill for a coding agent. The agent you talk to becomes the council's secretary: it starts one session per member, on the models you name, and writes the document. It decides nothing between the members.
 
 1. **Openings.** Each member works out a complete position alone, without seeing the others.
-2. **Merge.** The secretary merges the three positions into one draft, with a map of where each part came from. Where the members differ it does not choose: it leaves the point open, with each version.
-3. **Blind review.** Each member reviews the draft. Its first response stays hidden from the others until all three have responded.
+2. **Merge.** The secretary merges the positions into one draft, with a map of where each part came from. Where the members differ it does not choose: it leaves the point open, with each version.
+3. **Blind review.** Each member reviews the draft. Its first response stays hidden from the others until every member has responded.
 4. **Conversation.** The members talk in a shared thread, run what they need to check, and change the draft through the secretary.
-5. **Confirmation.** The council ends when all three members have explicitly confirmed the document. Silence is not agreement.
+5. **Confirmation.** The council ends when every member has explicitly confirmed the document. Silence is not agreement.
+
+The skill comes with a small program, `bin/council`. It holds the thread the members talk in, enforces its rules, and tells the secretary what to do next from who has posted, read and confirmed. It never reads what a message says.
 
 ## Requirements
 
-- [OpenCode](https://opencode.ai), with access to three chat models from different providers and one more for the secretary.
+- A coding agent that loads skills and can start background sessions on the models you choose, such as [OpenCode](https://opencode.ai) or Claude Code.
 - Python 3, on macOS or Linux.
 
 ## Install
+
+Clone the repository into your agent's skills folder. For OpenCode:
 
 ```
 git clone https://github.com/luisherranz/council-lab ~/.config/opencode/skills/council
 ```
 
-OpenCode finds the skill there. Update it with `git pull`.
+For Claude Code, clone it into `~/.claude/skills/council`. Update it with `git pull`.
 
 ## Use
 
-Ask your agent for a council: "convene a council to review this branch", "have a council write the spec for this issue". The agent writes the mandate, picks the models, runs the council in the background and reports the document.
+Ask your agent for a council and name the models:
 
-Or run it yourself:
+> Convene a council of Opus, GPT and Gemini to review this branch.
 
-```
-bin/council new <dir> --mandate <file>
-bin/council run <dir> --cwd <working directory> --member <model> --member <model> --member <model> --secretary <model>
-```
+> Have a council of two Sonnets and one Opus write the spec for this issue.
 
-`mandates/` has a mandate to start from for a spec, a review and a decision. `<dir>` is a new folder for this council; when it ends it holds:
+A council has two members or more, and a model can sit more than once. The agent writes the mandate with you, starts the members, and reports the document when they have all confirmed it.
+
+`mandates/` has a mandate to start from for a spec, a review and a decision.
+
+The council's folder holds:
 
 | Path | What it is |
 |---|---|
@@ -42,24 +47,24 @@ bin/council run <dir> --cwd <working directory> --member <model> --member <model
 | `merge-map.md` | Where each part came from and what each revision removed |
 | `thread/` | The discussion, one file per message |
 | `work/<seat>/` | Each member's opening position and evidence |
-| `result.json` | The result, the time and each seat's tokens |
-
-A run that is interrupted continues with the same `run` command.
 
 ## What to expect
 
-A council takes about an hour and four long sessions.
+A council of three strong models on a real spec or review takes about an hour.
 
-From twelve councils on real specs, reviews and design documents:
+From twelve councils of three models from different providers, on real specs, reviews and design documents:
 
 - **It corrects a member that is alone in an error.** A model that approved a defective change changed its verdict when the other two showed their reproductions.
 - **It keeps what only one member found.**
-- **It does not find what no member brought.** The document is as good as the three opening positions: three models that start from the same mistake keep it.
+- **It does not find what no member brought.** The document is as good as the opening positions: members that start from the same mistake keep it. Models of different families start from different places more often.
 - **Two councils on the same mandate differ.** When a document matters, read the dissents and the map, not only the result.
 - **It settles.** A council ends in one position also when the mandate lets disagreements stand, so it suits documents that decide and not open exploration.
 
+Those councils were run by a program that started each session and gave the secretary its own session. Councils run by the agent as secretary, and councils of other sizes, follow the same rules and have not been measured.
+
 ## Cautions
 
-- **The sessions run with automatic approval.** "Write only in your work folder" is an instruction to the members, not a barrier. Run a council where you would let an unattended agent work.
-- **Members run the software.** Three members may start three test environments at once, and may leave containers or servers running when the council ends.
+- **The members work unattended.** "Write only in your work folder" is an instruction to them, not a barrier. Run a council where you would let an unattended agent work.
+- **Members run the software.** Each member may start its own test environment at the same time, and may leave containers or servers running when the council ends.
 - **Isolation is by instruction too.** The thread commands keep a member from reading the others too early; nothing stops it from opening their files directly.
+- **The secretary knows your conversation.** It is told to add nothing of its own and to mark every sentence it words, and the members check its draft against their own documents. Read the map when you want to see what it did.

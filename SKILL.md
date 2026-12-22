@@ -1,55 +1,127 @@
 ---
 name: council
-description: Convene a council of three AI models that each work out a position alone and then deliberate over a merged draft until all three confirm one document. Use when the user asks for a council, or wants a spec, a design doc, a code review or a decision produced by several models together.
+description: Convene a council of AI models that each work out a position alone and then deliberate over a merged draft until all of them confirm one document. Use when the user asks for a council, or wants a spec, a design doc, a code review or a decision produced by several models together.
 ---
 
 # Council
 
-Three members, each a session of a different model, and a secretary session that writes the document. Each member works out its own position alone. The secretary merges the three positions into one draft. The members review the draft and talk in a shared thread until all three confirm it.
+You are the secretary of a council. Its members are sessions of the models the user names, two or more. Each member works out its own position alone. You merge the positions into one draft, and the members review it and talk in a shared thread until every one of them confirms it.
 
-A council settles what its members differ on, also when the mandate lets a disagreement stand. When the user wants the differences between the models kept, tell them so before running one.
+You are not a member. You decide nothing between the members and you add nothing of your own. They check everything you write, and your text weighs no more than theirs.
 
-A council takes about an hour of four long sessions.
+A council settles what its members differ on, also when the mandate lets a disagreement stand. When the user wants the differences between the models kept, tell them so before convening one.
 
 ## 1. Write the mandate
 
-The mandate is one file, read by the members and the secretary. `mandates/` in this skill's folder has one to start from for a spec, a review and a decision. It states:
+The mandate is one file, read by the members. `mandates/` in this skill's folder has one to start from for a spec, a review and a decision. It states:
 
 - **The task**, with the paths of its material.
 - **The document to produce**: what it contains and the rules it follows, or the file that states them.
 - **The opening position**: each member's own complete candidate for that document, written alone.
 - **The outcome**, one of:
-  - closed: one document all three stand behind. Where talking does not settle a point, the position two members hold goes in and the third member's dissent is recorded beside it.
+  - closed: one document every member stands behind. Where talking does not settle a point, the position most members hold goes in and each other member's dissent is recorded beside it; with no majority, each position goes in, in its holder's words.
   - open: each point talking does not settle is listed, with each position in its holder's words.
 - **The evidence**: what a member must observe itself, such as running the software or reproducing a defect. An observation is set aside by another observation, never by a majority.
 - **The checks**, where the task has them: the document states which were run, by whom and with what result.
 - **Where the members work**: the directory, what they may run, and what they leave unchanged.
 
-## 2. Choose the seats
+The user names the model of each member. Ask for what the user did not say.
 
-Three chat models from different providers sit as members, and a fourth model is the secretary. Use the models the user names. Otherwise seat the most capable model of each of three providers, and your own model as secretary.
+## 2. Convene
+
+```
+bin/council new <dir> --mandate <file> --members <n>
+```
+
+`bin/council` is in this skill's folder. `<dir>` is a new folder for this council. The command prints the members' seats: give each seat one of the user's models, in the order the user named them.
 
 ## 3. Run
 
 ```
-bin/council new <dir> --mandate <file>
-bin/council run <dir> --cwd <working directory> --member <model> --member <model> --member <model> --secretary <model>
+bin/council next <dir>
 ```
 
-`bin/council` is in this skill's folder. `<dir>` is a new folder for this council. `<working directory>` is where the sessions run their commands. A model is written `provider/model` or `provider/model#variant`.
+`next` prints what you do now, one line each:
 
-`run` first checks that each model answers, and starts nothing when one does not. It returns when the council ends and needs no attention meanwhile: run it in the background. When a run is interrupted, the same command continues the council.
+| Line | What you do |
+|---|---|
+| `start <seat>: <prompt>` | Start a session of that seat's model with that prompt, in the background. |
+| `prompt <seat>: <prompt>` | Send that prompt to that seat's session. |
+| `wait` | Nothing, until a session stops. |
+| `step <name>` | That step of section 4. Then run `next` again. |
+| `done`, `stalled`, `too-many-revisions`, `failed` | The council has ended: section 5. |
 
-## 4. Report
+Each time a member's session stops, run `bin/council next <dir> --stopped <seat>` and do what it prints.
 
-`run` prints the result, with the time and each seat's tokens, and writes it to `<dir>/result.json`:
+A member's session runs commands and writes files without asking, and takes further prompts after it stops. The members talk only through the thread: relay nothing between them.
+
+## 4. Your steps
+
+- The thread: `<dir>/chat read --as secretary` prints what was posted since you last read. `<dir>/chat post --as secretary -f <file>` adds your message.
+- Each member's own documents and evidence: `<dir>/work/<seat>/`. The members' messages give the paths.
+- Yours: `<dir>/draft.md` (the document), `<dir>/merge-map.md` (what you did to make it), and at the end `<dir>/final.md`.
+
+Each step ends with one post in the thread.
+
+In every step:
+
+- Write nothing into the document that no member stated: no element, fact, reason or wording of your own. If the document's format needs something no member supplies, ask the members for it in your message.
+- Where a member gives a sentence, use it. Where a member asks for a change without giving a sentence, make the smallest change that does what is asked, in that member's words, and mark it in the map as your wording.
+- Give every element of the document a stable id, in the form the document's rules use if they define one. An id never changes or gets reused while the council is working.
+- Outside open blocks, and outside places where the mandate asks to record who holds or did something, do not name the members in the document.
+- Cite evidence by absolute path to the members' files.
+- Open files and run read-only commands only to confirm that something a member cites exists and shows what the member reports: a path, a line, a quote, an output file. Make no observation of your own about how the software behaves, and run no tests.
+
+### merge
+
+Read the members' positions in the thread, the documents they point to, and the evidence those cite.
+
+Write `draft.md`, one document in the shape the mandate asks:
+
+- Where the members say the same thing, write it once, in the wording of the member that states it most completely, changed as little as possible. Keep every distinct piece of evidence.
+- What only some members have goes in, where its author put it. Being alone is not a reason to leave it out, and you do not judge whether it is right or needed.
+- Where members say different things about the same point, do not choose. Put an open block in its place, `OPEN-1`, `OPEN-2`, …, giving each version in its author's words, with the seat name. One member setting aside what another member holds is such a difference.
+- Leave out only an exact duplicate of something already in.
+
+Write `merge-map.md`:
+
+- One row per element of the draft: its id, which member elements it comes from, and whether it was taken whole, joined from several, or reworded (say how).
+- One row per element of each member's document, including what that member set aside: where it went, or "left out" with the reason. No member element may be missing.
+- The open blocks, one line each.
+- Your doubts, as questions to the members: where you were not sure two things were the same, where something cited did not check out, where a member reports a result with no saved output.
+
+Post: the two paths, the open blocks one line each, what you could not confirm, and that the draft is a merge and not a decision.
+
+### revise
+
+Read the new messages. Follow each point to the last message that speaks of it: later messages amend earlier ones, and a member who ran `ready` without replying accepted what the thread said at that point.
+
+Revise `draft.md` with what the members agreed, and nothing else:
+
+- Resolve each open block the way the thread ended it, and remove the block.
+- Where the members did not settle a point, do with it what the mandate says for a disagreement, each position in its holder's own words.
+- Where the thread leaves something undecided that the document needs, do not decide it: ask the members.
+
+Add a section "Revision N" to `merge-map.md`: one line per change with the messages that decided it and whether the wording is a member's or yours; everything the previous draft held that this one does not, each version inside an open block included, with what replaced it or the message that dropped it; what you could not confirm.
+
+Post: the path, the sentences that are your wording, what you could not confirm, and your questions.
+
+`step revise-unsettled` is this step when the thread has gone quiet and not every member is ready: treat what is still disputed as the mandate says for a disagreement.
+
+### finalize
+
+Write `final.md`: the confirmed draft as its reader gets it. It carries no trace of how it was made: no open blocks, no revision notes, no member named except where the mandate asks for it. Ids follow the document's own rules; where those rules say nothing, leave the ids as they are. Change no content.
+
+Add a section "Final" to `merge-map.md` listing what changed in form.
+
+Post: the path, that only the form changed, and what changed.
+
+## 5. Report
 
 | Result | Meaning | Where to look |
 |---|---|---|
-| `done` | All three members confirmed the document. | `final.md` |
+| `done` | Every member confirmed the document. | `final.md` |
 | `stalled`, `too-many-revisions` | The members did not all confirm. | `draft.md`, the last draft, and `thread/` |
-| `failed`, `timeout` | A session stopped working or the time ran out. | `detail` in the result |
-
-`merge-map.md` says where each part of the document came from and what each revision removed. `thread/` holds the discussion, and `work/<seat>/` each member's opening position and evidence.
+| `failed` | A member's session stopped working. | The line `next` printed |
 
 Give the user the document, the dissents it records and the result.
