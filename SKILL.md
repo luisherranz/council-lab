@@ -47,16 +47,28 @@ bin/council next <dir>
 |---|---|
 | `start <seat>: <prompt>` | Start a session of that seat's model with that prompt, in the background. |
 | `prompt <seat>: <prompt>` | Send that prompt to that seat's session. |
-| `wait` | Nothing, until a session stops. |
-| `step <name>` | That step of section 4. Then run `next` again. |
+| `wait` | Nothing. |
+| `watch` | After the other lines, run `bin/council wait <dir>` in the background, with no time limit, and end your turn. One is enough: it runs until it has something for you, also through several steps. |
+| `report: <where the council stands>` | Tell the user how the council is going: section 3, Reports. |
+| `step <name>` | That step of section 4. Then run `next` again, in the same command as your post. |
 | `done`, `stalled`, `too-many-revisions` | The council has ended: section 5. |
 | `failed: <reason>` | The council is paused: tell the user which member stopped and the error its session gave. |
 
-Each time a member's session stops, run `bin/council next <dir> --stopped <seat>` and do what it prints.
+`bin/council wait <dir>` exits when there is something for you to do, and prints it with the same lines. Do it.
+
+The members wait for each other inside their turn, so their sessions seldom stop before the end. Each time one does, whatever its last message says, run `bin/council next <dir> --stopped <seat>` and do what it prints. When it prints only `wait`, write nothing to the user. Only once you have seen the council end, with one of the results of section 5, do nothing: the members then stop one by one.
+
+If the members' sessions stop each time they have nothing to do, the hook is not installed. The council works all the same, and you are woken more often. Tell the user once, with what the README says under Install.
 
 A council that was interrupted, or that failed and whose cause is fixed, continues from its thread: when no member's session is running, run `next` once with `--stopped` for every member.
 
 A member's session runs commands and writes files without asking, and takes further prompts after it stops. The members talk only through the thread: relay nothing between them.
+
+### Reports
+
+Tell the user how the council is going at each step, and when `wait` prints a `report`: what the members now agree on, what they dispute, who changed their mind and why, and what comes next. Read the thread first. Say nothing in between: that one member is ready and another is not is no news.
+
+A `report` also says who is working and since when they have not used the thread. Look at the session of a member that has been silent for long: a long check is fine; if it is stuck or waits for a permission, tell the user.
 
 ## 4. Your steps
 
