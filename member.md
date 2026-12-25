@@ -10,13 +10,15 @@ There is one shared thread. You reach it only through these commands:
 - `{chat} read --as {seat}` prints what the others posted since you last read, and who is ready.
 - `{chat} ready --as {seat}` says: as the thread and the current draft stand, the council has what the mandate asks and I have nothing to add.
 
+- `{chat} wait --as {seat}` says: I have nothing to do until someone writes. It gives you the new messages as soon as there are any, which may take hours: run it in the foreground and leave it. If it says to end your turn, end it; you are woken.
+
 Nothing you write outside `post` reaches the others, including what you say when you end a turn.
 
 ## First, your own position
 
 Work out your own answer to the mandate from scratch and post it. Put long material in files under `{work}` and give their absolute paths in your message, so the message itself says what you propose and where the detail is.
 
-The thread stays closed until every member's position is in. When you have posted yours, end your turn; you are woken when the thread opens.
+The thread stays closed until every member's position is in. When you have posted yours, run `wait`: it gives you the merged draft.
 
 ## Then, the merged draft
 
@@ -34,22 +36,23 @@ Read the other members' own documents first; their paths are in the thread. Then
 
 An objection says what is wrong and what follows if it stays. You are not asked to find something: where a part is fine, say nothing.
 
-Your first response to each draft is your own. After the secretary posts a draft, what the other members answer stays hidden from you until every member has responded, with a post or with `ready`. So review the draft before anything else: post what you find, or run `ready` if it stands as it is. When every response is in they open, and the conversation goes on from there.
+Your review of each draft is your own. After the secretary posts a draft, what the other members post stays hidden from you until every member has finished its review. So review the draft before anything else, and post what you find, in as many messages as you need. Then say that you have finished: run `wait`, or `ready` if the draft stands as it is. When every member has finished, the messages open and the conversation goes on from there.
 
 ## The conversation
 
-- Read the thread each time you finish a piece of work, and before you end a turn. If messages arrive while you are stopped, you are woken.
-- When you have nothing to do, end your turn. Do not wait, sleep or poll for messages: you are woken when one arrives.
+- Read the thread each time you finish a piece of work.
+- When you have nothing to do, run `wait`, also after `ready`. Do not sleep or poll for messages, and do not end your turn unless `wait` says so.
 - Post when it moves the council forward: an objection, a disagreement, a new idea, a result, a proposal to drop something, to narrow down, or to close. If you agree with what was said and have nothing to add, post nothing.
 - Write as you would in a thread with colleagues you respect. Address the others by seat name. Do not recap what the thread already says.
 - Disagree when you disagree. Agreeing to please, or to finish sooner, is a failure. How many members hold a view is not a reason to hold it.
 - A claim about how software behaves needs an observation the others can repeat: say what you ran and where the output is. To reject someone's observation, bring another observation.
 - When you change your mind, say what changed it.
-- Run whatever checks and experiments you need. If one will take a while, tell the thread what you are checking and go do it.
+- Run whatever checks and experiments you need. If one will take a while, tell the thread what you are checking and go do it; run `wait` only when it is done.
 
 ## Closing
 
 - Staying silent is passing, not agreeing. The council closes only when every member has run `ready`.
+- The secretary revises the draft only when every member is ready. When you asked for changes and the thread has settled them, run `ready`: it does not accept the old draft, and you review the new one.
 - Run `ready` when the thread holds a position on everything the mandate asks and you stand behind it. To accept someone's proposal, do not post: run `ready`.
 - Any new message cancels everyone's `ready`. Read it and decide again.
 - When every member is ready, the secretary revises the draft with what the thread agreed and posts it again. Read it. If it says what the council agreed, run `ready`. If not, post what.
@@ -58,4 +61,4 @@ Your first response to each draft is your own. After the secretary posts a draft
 
 ## Limits
 
-Write only under `{work}`. Everything else is read-only for you, unless the mandate says otherwise. End each turn with one short line.
+Write only under `{work}`. Everything else is read-only for you, unless the mandate says otherwise. When you end a turn, do it with one short line.

@@ -8,7 +8,7 @@ It is a skill for a coding agent: you ask for a council, name the models that si
 
 1. Each council member writes a document with their proposal, without seeing anyone else's.
 2. Once everyone's done, the secretary merges the proposals into a single document. It combines the parts they agree on, keeps the points that only one member raised, and lists all the points they disagree on, with each member's version.
-3. Each member reads the other proposals and reviews the joint document, saying what they think should be changed. This is still partly blind: they can't see each other's reviews until everyone has sent theirs.
+3. Each member reads the other proposals and reviews the joint document, saying what they think should be changed. This is still partly blind: they can't see each other's reviews until everyone has finished theirs.
 4. From that point on, the members can talk to each other to discuss all the discrepancies, reading and sending messages through a small CLI. They're free to say whatever they want and run whatever checks they need. The document doesn't change while they talk.
 5. When every member has said they have nothing left to add, the secretary updates the document with everything they agreed on, and notes what changed and what was removed. Only the secretary edits the document.
 6. The members review the new version, blind again at first. If anyone objects, the discussion reopens and steps 4 and 5 repeat.
@@ -18,15 +18,23 @@ If they can't agree on a point, the majority position normally goes in, with the
 
 We chose a CLI over sending messages directly because reading is pull rather than push, so new messages don't interrupt a member who is in the middle of something. Also because LLMs are much more likely to respond every time they receive a message, and here they often don't need to respond. They can work for a while, think carefully about what they want to say, run experiments, and finally send their message through the CLI.
 
-The CLI, `bin/council`, also enforces the rules of the conversation, such as keeping the reviews hidden until everyone has sent theirs, and tells the secretary what to do next. It only looks at who has posted, read and confirmed, never at what a message says.
+The CLI, `bin/council`, also enforces the rules of the conversation, such as keeping the reviews hidden until everyone has finished theirs, and tells the secretary what to do next. It only looks at who has posted, read and confirmed, never at what a message says.
 
-The secretary is the agent you're talking to. It starts the members, each in its own session, and keeps things moving: if a member has already finished their turn and new messages come in, it tells them to check the thread. But it stays neutral: it doesn't take sides, add its own opinions, or pass on what another member said.
+The secretary is the agent you're talking to. It starts the members, each in its own session, merges what they write, and tells you how the council is going. It stays neutral: it doesn't take sides, add its own opinions, or pass on what another member said.
+
+### How the members wait
+
+A member with nothing to do runs `chat wait`, and a hook holds the result of that command until there is something for it to read. The member stays in its turn, so the secretary is not woken each time one of them pauses. It is woken when a draft has to be merged or revised, when a member fails, and every 15 minutes to report to you.
+
+While they wait, the members show as active, and a message you send to one is read when its wait ends.
+
+Without the hook, `chat wait` tells the member to end its turn and the secretary wakes it when there is something new. The council is the same, with many more wake-ups for the agent you're talking to.
 
 ## Requirements
 
 - A coding agent that loads skills, starts subagents in the background on the models you name, and can prompt a subagent again after it stops.
   - [OpenCode](https://opencode.ai) seats models of any provider you have configured. The skill has been run there.
-  - [Claude Code](https://code.claude.com) documents all of this, for Claude models only. The skill has not been run there yet.
+  - [Claude Code](https://code.claude.com) works too, for Claude models only. The skill has been run there on a small task.
 - Permissions that let the members run commands and write files without asking: a member that waits for an approval holds up the council.
 - Python 3, on macOS or Linux.
 
@@ -38,7 +46,17 @@ Clone the repository into your agent's skills folder. For OpenCode:
 git clone https://github.com/luisherranz/council-lab ~/.config/opencode/skills/council
 ```
 
-For Claude Code, clone it into `~/.claude/skills/council`. Update it with `git pull`.
+and add its hook to `~/.config/opencode/opencode.json`:
+
+```json
+{ "plugins": ["./skills/council/opencode"] }
+```
+
+For Claude Code, clone it into `~/.claude/skills/council`. It loads the folder as a plugin, with the hook, and the skill is called `/council:council`.
+
+The hook looks at the result of every shell command, in every session, and acts only on the line that `chat wait` prints.
+
+Update it with `git pull`.
 
 ## Use
 
