@@ -1,0 +1,4 @@
+{
+  "name": "council",
+  "description": "A council of AI models that deliberate until they agree on one document. The hook lets its members wait for each other inside their turn."
+}
