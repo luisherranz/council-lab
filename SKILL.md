@@ -48,7 +48,7 @@ bin/council next <dir>
 | `start <seat>: <prompt>` | Start a session of that seat's model with that prompt, in the background. |
 | `prompt <seat>: <prompt>` | Send that prompt to that seat's session. |
 | `wait` | Nothing. |
-| `watch` | After the other lines, run `bin/council wait <dir>` in the background, with no time limit, and end your turn. One is enough: it runs until it has something for you, also through several steps. |
+| `watch` | Run `bin/council wait <dir>` in the background now, with no time limit, before the other lines. When they are done, end your turn. One is enough: it runs until it has something for you, also through several steps. |
 | `report: <where the council stands>` | Tell the user how the council is going: section 3, Reports. If it says that a step is waiting for you, and you have not done it, do it. |
 | `step <name>` | That step of section 4. Then run `next` again, in the same command as your post. |
 | `done`, `stalled`, `too-many-revisions` | The council has ended: section 5. |

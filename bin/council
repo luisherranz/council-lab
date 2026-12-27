@@ -299,6 +299,9 @@ class Thread:
                                             % seat)
                         actions.append(action)
                 return actions or ["wait"]
+            if self.sealed():  # there is no discussion to settle yet
+                late = [seat for seat in self.members if not self.responded(seat)]
+                return self.end("failed", "%s stopped without finishing the review of the draft" % ", ".join(late))
             run["unsettled"] += 1
             if run["unsettled"] > 2:
                 return self.end("stalled")
@@ -477,8 +480,10 @@ def report(thread, since):
             seats.append("%s works, %s" % (seat, "last used the thread %d minutes ago" % ((now - seen) / 60) if seen
                                            else "has not used the thread yet"))
     new = sum(1 for _, _, path in thread.messages() if os.path.getmtime(path) > since)
-    step = thread.run["step"] and "step %s is waiting for you; " % thread.run["step"]["name"]
-    return "report: %s%d new message(s) in the last %d minutes; %s" % (step or "", new, (now - since) / 60,
+    step = thread.run["step"]
+    pending = step and thread.last_by(SECRETARY) <= step["before"]
+    pending = "step %s is waiting for you; " % step["name"] if pending else ""
+    return "report: %s%d new message(s) in the last %d minutes; %s" % (pending, new, (now - since) / 60,
                                                                        "; ".join(seats))
 
 

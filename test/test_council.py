@@ -148,6 +148,23 @@ class Council(unittest.TestCase):
         self.chat("alder", "wait")
         self.assertIn("change it", self.chat("birch", "wait"))
 
+    def test_a_member_that_never_finishes_its_review_pauses_the_council(self):
+        self.merged()
+        for seat in ("alder", "birch"):
+            self.chat(seat, "post", "point of " + seat)
+        self.chat("birch", "wait")
+        self.assertEqual(self.next("birch"), ["wait"])
+        for _ in range(2):
+            self.assertEqual(self.next("alder")[0].split(":")[0], "prompt alder")
+        failed = self.next("alder")
+        self.assertEqual(len(failed), 1)
+        self.assertTrue(failed[0].startswith("failed: alder stopped without finishing"), failed)
+        lines = self.next("alder", "birch")  # the council continues, still sealed
+        self.assertEqual([line.split(":")[0] for line in lines], ["prompt alder"])
+        self.assertNotIn("point of alder", self.chat("birch", "wait"))
+        self.chat("alder", "wait")
+        self.assertIn("point of alder", self.chat("birch", "wait"))
+
     def test_a_ready_under_the_seal_does_not_accept_what_it_could_not_see(self):
         self.tmp.cleanup()
         self.create("alder", "birch", "cedar")
@@ -159,6 +176,7 @@ class Council(unittest.TestCase):
         self.chat("cedar", "ready")
         self.assertIn("objection", self.given(birch))
         self.assertIn("objection", self.chat("cedar", "wait"))
+        self.assertEqual([self.state()[seat]["ready_at"] for seat in ("birch", "cedar")], [None, None])
         self.assertEqual(self.next(), ["wait"])
         self.assertNotIn("note", self.state()["alder"]["wait"])  # birch and cedar are reading it
         for seat in ("birch", "cedar"):
@@ -291,6 +309,11 @@ class Council(unittest.TestCase):
         self.assertEqual(self.next(), ["step merge"])
         out, _ = self.spawn("python3", COUNCIL, "wait", self.dir, "--minutes", "0.02").communicate(timeout=8)
         self.assertIn("report: step merge is waiting for you", out)
+        self.chat("secretary", "read")
+        self.chat("secretary", "post", "draft 1")
+        out, _ = self.spawn("python3", COUNCIL, "wait", self.dir, "--minutes", "0.02").communicate(timeout=8)
+        self.assertIn("report: ", out)
+        self.assertNotIn("waiting for you", out)
 
     def test_the_secretary_gets_a_report_when_nothing_calls_for_it(self):
         self.positions()
