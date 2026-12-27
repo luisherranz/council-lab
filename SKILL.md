@@ -54,7 +54,7 @@ bin/council next <dir>
 | `done`, `stalled`, `too-many-revisions` | The council has ended: section 5. |
 | `failed: <reason>` | The council is paused: tell the user which member stopped and the error its session gave. |
 
-`bin/council wait <dir>` exits when there is something for you to do, and prints it with the same lines. Do it.
+`bin/council wait <dir>` exits when there is something for you to do, and prints it with the same lines. Do it. If it prints `already waiting`, another one is running: do nothing.
 
 The members wait for each other inside their turn, so their sessions seldom stop before the end. Each time one does, whatever its last message says, run `bin/council next <dir> --stopped <seat>` and do what it prints. When it prints only `wait`, write nothing to the user. Only once you have seen the council end, with one of the results of section 5, do nothing: the members then stop one by one.
 

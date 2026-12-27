@@ -457,15 +457,25 @@ def cmd_hook():
                                                  "updatedToolOutput": dict(response, stdout=stdout)}}))
 
 
-def watched(thread):
-    pid = thread.run.get("watcher")
-    return bool(pid and pid != os.getpid() and alive(pid))
+def watcher_lock(thread):
+    """The lock that `council wait` keeps while it runs, or None if another one has it. The system frees it however
+    the process ends. Taken only inside the thread's own lock, so a look at it never gets in another's way."""
+    lock = open(os.path.join(thread.dir, ".watcher"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    return lock
 
 
 def show(thread, actions):
     """The actions, and whether the secretary has to start `council wait`."""
-    if not thread.run["result"] and not watched(thread):
-        actions = actions + ["watch"]
+    if not thread.run["result"]:
+        lock = watcher_lock(thread)
+        if lock:
+            lock.close()
+            actions = actions + ["watch"]
     print("\n".join(actions), flush=True)
 
 
@@ -490,16 +500,21 @@ def report(thread, since):
 def cmd_wait(args):
     """Runs in the background and exits when the secretary has something to do."""
     with Thread(args.dir) as thread:
-        if watched(thread):
-            print("already waiting: process %d" % thread.run["watcher"])
-            return
-        thread.run["watcher"] = os.getpid()
+        lock = watcher_lock(thread)
+    if not lock:
+        print("already waiting")
+        return
+
+    def leave(thread, actions):
+        lock.close()
+        show(thread, actions)
+
     parent, since, before, settled = os.getppid(), time.time(), None, time.time()
     while os.getppid() == parent:
         with Thread(args.dir) as thread:
             now = time.time()
             if thread.run["result"]:
-                return show(thread, thread.end(thread.run["result"], thread.run["detail"]))
+                return leave(thread, thread.end(thread.run["result"], thread.run["detail"]))
             last = thread.last_by(SECRETARY)
             if last:
                 since = max(since, os.path.getmtime(dict((n, p) for n, _, p in thread.messages())[last]))
@@ -511,9 +526,9 @@ def cmd_wait(args):
             if not mine and now - settled >= SETTLE_SECONDS:
                 actions = thread.next([])
                 if actions != ["wait"]:
-                    return show(thread, actions)
+                    return leave(thread, actions)
             if now - since >= args.minutes * 60:
-                return show(thread, [report(thread, since)])
+                return leave(thread, [report(thread, since)])
         time.sleep(POLL_SECONDS)
 
 

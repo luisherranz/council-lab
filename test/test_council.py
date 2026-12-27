@@ -46,6 +46,9 @@ class Council(unittest.TestCase):
         out = self.run_council("next", self.dir, *[a for s in stopped for a in ("--stopped", s)])
         return [line for line in out.splitlines() if line != "watch"]
 
+    def watched(self):
+        return "watch" not in self.run_council("next", self.dir).splitlines()
+
     def state(self):
         with open(os.path.join(self.dir, "state.json")) as f:
             return json.load(f)
@@ -290,7 +293,7 @@ class Council(unittest.TestCase):
     def test_the_secretary_is_woken_for_a_step_once(self):
         self.positions()
         watch = self.spawn("python3", COUNCIL, "wait", self.dir)
-        self.until(lambda: self.state()["run"].get("watcher"))
+        self.until(self.watched)
         self.assertIn("already", self.run_council("wait", self.dir))
         self.assertNotIn("watch", self.run_council("next", self.dir))
         self.hold("alder")
@@ -301,6 +304,21 @@ class Council(unittest.TestCase):
         time.sleep(12)
         self.assertIsNone(again.poll())  # the secretary is on that step
         self.assertEqual(self.next("alder"), ["wait"])
+
+    def test_a_watcher_that_died_is_replaced(self):
+        self.positions()
+        watch = self.spawn("python3", COUNCIL, "wait", self.dir)
+        self.until(self.watched)
+        watch.kill()
+        watch.wait()
+        self.assertFalse(self.watched())
+        state = self.state()
+        state["run"]["watcher"] = os.getpid()  # a number that another process has now
+        with open(os.path.join(self.dir, "state.json"), "w") as f:
+            json.dump(state, f)
+        self.assertFalse(self.watched())
+        self.spawn("python3", COUNCIL, "wait", self.dir)
+        self.until(self.watched)
 
     def test_a_step_that_is_not_done_is_reported(self):
         self.positions()
