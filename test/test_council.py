@@ -14,13 +14,17 @@ END = "End your turn"
 
 class Council(unittest.TestCase):
     def setUp(self):
+        self.children = []
+        self.create("alder", "birch")
+
+    def create(self, *members):
+        self.members = members
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = os.path.join(os.path.realpath(self.tmp.name), "a council")
         mandate = os.path.join(self.tmp.name, "mandate.md")
         with open(mandate, "w") as f:
             f.write("Decide.\n")
-        self.run_council("new", self.dir, "--mandate", mandate, "--members", "2")
-        self.children = []
+        self.run_council("new", self.dir, "--mandate", mandate, "--members", str(len(members)))
 
     def tearDown(self):
         for child in self.children:
@@ -80,13 +84,13 @@ class Council(unittest.TestCase):
 
     def positions(self):
         self.next()
-        for seat in ("alder", "birch"):
+        for seat in self.members:
             self.chat(seat, "post", "position of " + seat)
 
     def merged(self):
-        """Both members hold a `wait` that ends with the merged draft, and have read it."""
+        """The members hold a `wait` that ends with the merged draft, and have read it."""
         self.positions()
-        holds = [self.hold("alder"), self.hold("birch")]
+        holds = [self.hold(seat) for seat in self.members]
         self.assertEqual(self.next(), ["step merge"])
         self.chat("secretary", "read")
         self.chat("secretary", "post", "draft 1")
@@ -101,6 +105,8 @@ class Council(unittest.TestCase):
         self.assertEqual(self.next(), ["wait"])
         self.chat("birch", "ready")
         self.assertIn("change it", self.chat("birch", "wait"))
+        self.assertEqual(self.next(), ["wait"])  # birch is reading it: nobody is nudged
+        self.assertNotIn("note", self.state()["alder"]["wait"])
         self.chat("birch", "ready")
         birch = self.hold("birch")
         self.assertEqual(self.next(), ["wait"])  # alder is not ready: it is nudged through its hold
@@ -132,10 +138,66 @@ class Council(unittest.TestCase):
         self.assertEqual([line.split(":")[0] for line in lines], ["prompt alder", "prompt birch"])
         self.assertIn("draft 1", self.chat("alder", "read"))
         self.chat("alder", "post", "change it")
-        self.assertEqual(self.next("alder"), ["wait"])  # ending its turn finishes its review
+        self.assertEqual(self.next("alder"), ["wait"])
         self.chat("birch", "read")
         self.chat("birch", "ready")
+        self.assertIn(END, self.chat("birch", "wait"))  # alder stopped, and has not finished its review
+        lines = self.next("birch")
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("prompt alder: ") and "still reviewing, go on" in lines[0], lines)
+        self.chat("alder", "wait")
         self.assertIn("change it", self.chat("birch", "wait"))
+
+    def test_a_ready_under_the_seal_does_not_accept_what_it_could_not_see(self):
+        self.tmp.cleanup()
+        self.create("alder", "birch", "cedar")
+        self.merged()
+        self.chat("alder", "post", "objection")
+        alder = self.hold("alder")
+        self.chat("birch", "ready")
+        birch = self.hold("birch")
+        self.chat("cedar", "ready")
+        self.assertIn("objection", self.given(birch))
+        self.assertIn("objection", self.chat("cedar", "wait"))
+        self.assertEqual(self.next(), ["wait"])
+        self.assertNotIn("note", self.state()["alder"]["wait"])  # birch and cedar are reading it
+        for seat in ("birch", "cedar"):
+            self.chat(seat, "ready")
+        self.assertEqual(self.next(), ["wait"])  # now alder is nudged
+        self.given(alder)
+        self.chat("alder", "ready")
+        self.assertEqual(self.next(), ["step revise"])
+
+    def test_before_the_thread_opens_a_member_is_told_to_wait(self):
+        self.positions()
+        for command in ("read", "ready"):
+            printed = self.chat("alder", command, ok=False)
+            self.assertIn("run wait", printed)
+            self.assertNotIn("end your turn", printed)
+
+    def test_a_step_is_given_once_when_the_members_stop_one_by_one(self):
+        self.positions()
+        self.next("alder", "birch")
+        self.chat("secretary", "read")
+        self.chat("secretary", "post", "draft 1")
+        self.next()
+        for seat in ("alder", "birch"):
+            self.chat(seat, "read")
+            self.chat(seat, "ready")
+        self.assertEqual(self.next("alder"), ["step finalize"])
+        self.assertEqual(self.next("birch"), ["wait"])
+        self.assertEqual(self.next(), ["step finalize"])
+        self.assertEqual(self.next("alder", "birch"), ["step finalize"])
+
+    def test_a_message_is_not_lost_when_the_shell_of_the_hook_dies(self):
+        self.positions()
+        alder, _ = self.hold("alder"), self.hold("birch")
+        self.next()
+        self.chat("secretary", "read")
+        alder.kill()
+        self.chat("secretary", "post", "draft 1")
+        self.until(lambda: not self.state()["alder"]["wait"])
+        self.assertIn("draft 1", self.chat("alder", "read"))
 
     def test_a_message_does_not_open_the_thread_until_the_review_is_finished(self):
         self.merged()
@@ -220,6 +282,15 @@ class Council(unittest.TestCase):
         again = self.spawn("python3", COUNCIL, "wait", self.dir)
         time.sleep(12)
         self.assertIsNone(again.poll())  # the secretary is on that step
+        self.assertEqual(self.next("alder"), ["wait"])
+
+    def test_a_step_that_is_not_done_is_reported(self):
+        self.positions()
+        self.hold("alder")
+        self.hold("birch")
+        self.assertEqual(self.next(), ["step merge"])
+        out, _ = self.spawn("python3", COUNCIL, "wait", self.dir, "--minutes", "0.02").communicate(timeout=8)
+        self.assertIn("report: step merge is waiting for you", out)
 
     def test_the_secretary_gets_a_report_when_nothing_calls_for_it(self):
         self.positions()

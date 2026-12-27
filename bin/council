@@ -12,7 +12,7 @@ The thread is one file per message in <dir>/thread. Three rules hold in it, and 
 
   gate   the thread stays closed to the members until the secretary's first post
   seal   after each secretary post, what a member posts stays hidden from the other members until
-         every member has finished its review, with `wait`, with `ready` or by ending its turn
+         every member has finished its review, with `wait` or with `ready`
   fresh  a post or a `ready` is refused while its author has messages it could read and has not
 
 `next` reads no content: it looks only at who posted, who has read and who is ready. A council that
@@ -56,7 +56,7 @@ WAKE = ("There are new messages in the council thread. Read them with `{chat} re
 NO_OPENING = ("You ended your turn without posting your opening position. Work it out and post it with "
               "`{chat} post --as {seat}`; the others cannot hear anything you say outside the thread.")
 NUDGE = ("The council thread is quiet: nobody is working, nobody has unread messages, and you have not marked "
-         "yourself ready. The secretary revises the draft only when every member is ready, so do not wait for the "
+         "yourself ready. If you were still reviewing, go on. The secretary revises the draft only when every member is ready, so do not wait for the "
          "new draft: `ready` does not accept the draft as it is when changes were asked for, it says that the "
          "thread holds everything you have to say on it. If something is still open for you, post it. If not, run "
          "`{chat} ready --as {seat}`. Then run `{chat} wait --as {seat}`.")
@@ -243,8 +243,6 @@ class Thread:
         run = self.run
         for seat in stopped:
             self.state[seat]["wait"] = None
-            if self.last_by(seat) > self.last_by(SECRETARY):
-                self.finish_review(seat)
         run["working"] = [s for s in run["working"] if s not in stopped]
         if run["result"] == "failed" and set(stopped) == set(self.members):
             # the secretary continues a council that a failed member paused
@@ -254,6 +252,8 @@ class Thread:
         step = run["step"]
         if step:
             if self.last_by(SECRETARY) <= step["before"]:
+                if stopped and set(stopped) != set(self.members):
+                    return ["wait"]  # the secretary already has the step
                 return ["step %s" % step["name"]]
             run["finalized"] = step["name"] == "finalize"
             run["step"] = None
@@ -352,7 +352,7 @@ def chat_read(thread, args):
         fail("post your own opening position before reading the thread")
     if args.seat in thread.members and not thread.gate_open():
         fail("the thread opens when every member's position is in and the secretary has merged them; "
-             "end your turn, you will be woken")
+             "run wait")
     print(thread.deliver(args.seat))
 
 
@@ -363,16 +363,19 @@ def chat_ready(thread, args):
     if not thread.posted(args.seat):
         fail("post your own opening position first")
     if not thread.gate_open():
-        fail("the thread is not open yet; end your turn, you will be woken")
+        fail("the thread is not open yet; run wait")
     if thread.unread(args.seat):
         fail("there are messages you have not read; run read first")
     was_sealed = thread.sealed()
-    thread.state[args.seat]["ready_at"] = thread.latest()
+    # a message that is still sealed cannot have been accepted
+    thread.state[args.seat]["ready_at"] = None if thread.all_unread(args.seat) else thread.latest()
     thread.finish_review(args.seat)
     if was_sealed and thread.sealed():
-        print("Recorded. The others' responses to this draft are sealed until every member has finished its review.")
+        print("Recorded: your review is finished. Run wait now. If the others posted, read it and run ready again if "
+              "you still have nothing to add.")
     elif thread.all_unread(args.seat):
-        print("Recorded, and every member has now finished its review: the responses are open. Run wait to get them.")
+        print("Recorded, and every member has now finished its review: the responses are open. Run wait to get "
+              "them, and run ready again if you still have nothing to add.")
     else:
         print("Marked ready at #%d. A new message from anyone cancels it. Run wait now." % thread.latest())
     print(thread.summary())
@@ -416,6 +419,9 @@ def hold(directory, seat, token):
             wait = thread.state[seat].get("wait")
             if not wait or wait["token"] != token:
                 return None
+            if os.getppid() != parent:  # nobody would get what is delivered from here on
+                thread.state[seat]["wait"] = None
+                return None
             text = None
             if thread.run["result"]:
                 text = OVER
@@ -423,7 +429,7 @@ def hold(directory, seat, token):
                 text = thread.deliver(seat)
             elif wait.get("note"):
                 text = wait["note"]
-            if text or os.getppid() != parent or time.time() - started > HOLD_SECONDS:
+            if text or time.time() - started > HOLD_SECONDS:
                 thread.state[seat]["wait"] = None
                 return text
         time.sleep(POLL_SECONDS)
@@ -455,8 +461,6 @@ def watched(thread):
 
 def show(thread, actions):
     """The actions, and whether the secretary has to start `council wait`."""
-    if thread.run["step"]:
-        thread.run["step"]["told"] = True
     if not thread.run["result"] and not watched(thread):
         actions = actions + ["watch"]
     print("\n".join(actions), flush=True)
@@ -473,7 +477,9 @@ def report(thread, since):
             seats.append("%s works, %s" % (seat, "last used the thread %d minutes ago" % ((now - seen) / 60) if seen
                                            else "has not used the thread yet"))
     new = sum(1 for _, _, path in thread.messages() if os.path.getmtime(path) > since)
-    return "report: %d new message(s) in the last %d minutes; %s" % (new, (now - since) / 60, "; ".join(seats))
+    step = thread.run["step"] and "step %s is waiting for you; " % thread.run["step"]["name"]
+    return "report: %s%d new message(s) in the last %d minutes; %s" % (step or "", new, (now - since) / 60,
+                                                                       "; ".join(seats))
 
 
 def cmd_wait(args):
@@ -493,7 +499,7 @@ def cmd_wait(args):
             if last:
                 since = max(since, os.path.getmtime(dict((n, p) for n, _, p in thread.messages())[last]))
             step = thread.run["step"]
-            mine = step and step.get("told") and last <= step["before"]  # the secretary is on it
+            mine = step and last <= step["before"]  # the secretary has been given it
             state = [thread.latest(), thread.run["working"], [thread.held(s) for s in thread.members], bool(mine)]
             if state != before:
                 before, settled = state, now
@@ -501,7 +507,7 @@ def cmd_wait(args):
                 actions = thread.next([])
                 if actions != ["wait"]:
                     return show(thread, actions)
-            if not mine and now - since >= args.minutes * 60:
+            if now - since >= args.minutes * 60:
                 return show(thread, [report(thread, since)])
         time.sleep(POLL_SECONDS)
 
